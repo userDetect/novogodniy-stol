@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useRef,useState, type FormEvent} from "react";
+import {dishKey,distinctDishes,parseDishes} from "./dishes";
 import {Check,ChevronDown,Copy,Link2,Plus,Trash2,UsersRound,Utensils,PenLine,ChefHat,RefreshCw,Snowflake,X} from "lucide-react";
 
 const dishes=["Оливье","Салат «Цезарь»","Сельдь под шубой","Запечённая курица","Тарталетки с икрой","Сырная тарелка","Торт «Наполеон»","Рыбная тарелка","Мандарины"];
@@ -16,14 +17,27 @@ function total(n:number){return n+" "+(n%100>=11&&n%100<=14?"блюд":n%10===1?
 export default function Menu({server=""}:{server?:string}){
  const [rows,setRows]=useState<Row[]|null>(null);
  const [first,F]=useState(""),[last,L]=useState(""),[own,O]=useState("");
- const [selected,S]=useState<number|null>(null),[more,M]=useState(false);
+ const [selected,setSelected]=useState<string[]>([]),[more,M]=useState(false);
  const [busy,B]=useState(false),[error,E]=useState(""),[offline,D]=useState(false);
  const [toast,T]=useState(""),[url,U]=useState("");
  const session=useRef<Session|null>(null),version=useRef(0),working=useRef(false);
  const dialog=useRef<HTMLDialogElement>(null),list=useRef<HTMLElement>(null);
- const pending=useRef({data:"",id:""});
- const dish=selected===null?own.trim():dishes[selected];
- async function request(payload:Record<string,string>){
+ const pending=useRef({data:"",items:[] as {id:string;dish:string}[]});
+ const typed=parseDishes(own);
+ const names=distinctDishes([...selected,...typed]);
+ const repeats=names.filter(name=>rows?.some(row=>dishKey(row.dish)===dishKey(name)));
+ function unselect(name:string){
+   const keep=(value:string)=>dishKey(value)!==dishKey(name);
+   setSelected(selected.filter(keep));
+   if(typed.some(v=>!keep(v)))O(typed.filter(keep).join("\n"));
+   E("");
+ }
+ function toggle(name:string){
+   if(selected.includes(name))return unselect(name);
+   setSelected([...selected,name]);
+   E("");
+ }
+ async function request(payload:Record<string,unknown>){
    const seq=++version.current;
    const res=await fetch(server+"/api/menu",{method:"POST",body:JSON.stringify({...session.current,...payload}),credentials:"omit",signal:AbortSignal.timeout(12000)});
    if(!res.ok)throw Error(String(res.status));
@@ -52,18 +66,22 @@ export default function Menu({server=""}:{server?:string}){
    e.preventDefault();
    if(working.current||!session.current)return;
    if(![first,last].every(s=>/\p{L}/u.test(s)))return E("Укажите имя и фамилию.");
-   if(!dish)return E("Выберите блюдо или напишите свой вариант.");
-   const data={first,last,dish};
-   const serialized=JSON.stringify(data);
-   if(pending.current.data!==serialized)pending.current={data:serialized,id:key()};
+   if(!names.length)return E("Выберите блюда или напишите свои варианты.");
+   if(names.length>250)return E("Весь список вмещает до 250 блюд. Уменьшите количество.");
+   if(names.some(v=>v.length>80))return E("В названии блюда может быть до 80 символов. Разделите блюда запятыми или переносами строк.");
+   const serialized=JSON.stringify([first,last,names]);
+   if(pending.current.data!==serialized){
+     pending.current={data:serialized,items:names.map(dish=>({dish,id:key()}))};
+   }
+   const {items}=pending.current;
    E("");working.current=true;B(true);
    try{
-     const result=await request({action:"add",...data,id:pending.current.id});
-     if(!result.some(r=>r.id===pending.current.id&&r.mine))throw Error();
+     const result=await request({action:"addMany",first,last,items});
+     if(!items.every(i=>result.some(r=>r.id===i.id&&r.mine&&r.dish===i.dish)))throw Error();
      pending.current.data="";
-     S(null);O("");T("Блюдо добавлено в общий список");
+     setSelected([]);O("");T("В списке теперь ещё "+total(items.length));
      requestAnimationFrame(()=>{const ul=list.current?.querySelector("ul");if(ul)ul.scrollTop=ul.scrollHeight;if(innerWidth<801)list.current?.scrollIntoView({behavior:"smooth"})});
-   }catch(e){E(e instanceof Error&&e.message==="409"?"В списке уже 250 блюд.":e instanceof Error&&e.message==="400"?"Проверьте имя, фамилию и название блюда.":"Не удалось подтвердить добавление. Повторите попытку.")}
+   }catch(e){E(e instanceof Error&&e.message==="409"?"Не удалось добавить весь набор. В списке может быть до 250 блюд. Проверьте записи.":e instanceof Error&&e.message==="400"?"Проверьте имя, фамилию и названия блюд.":"Не удалось подтвердить добавление. Повторите попытку.")}
    finally{working.current=false;B(false)}
  }
  async function remove(row:Row){
@@ -86,21 +104,30 @@ export default function Menu({server=""}:{server?:string}){
   <main>
    <form id="add" onSubmit={save}>
     <h2><Utensils/>Что я принесу</h2>
+    <fieldset disabled={busy}>
     <div className="names">
      <label>Имя<input required autoComplete="given-name" maxLength={40} value={first} placeholder="Ваше имя" onChange={e=>F(e.target.value)}/></label>
      <label>Фамилия<input required autoComplete="family-name" maxLength={50} value={last} placeholder="Ваша фамилия" onChange={e=>L(e.target.value)}/></label>
     </div>
-    <div className="picker"><strong>Выберите блюдо</strong><button type="button" className="more" aria-expanded={more} onClick={()=>M(!more)}>{more?"Свернуть":"Ещё блюда"}<ChevronDown size={16}/></button></div>
+    <div className="picker"><strong>Выберите блюда</strong><button type="button" className="more" aria-expanded={more} onClick={()=>M(!more)}>{more?"Свернуть":"Ещё блюда"}<ChevronDown size={16}/></button></div>
     <div className="grid">
-    {dishes.map((name,i)=>i<6||more||selected===i?<button type="button" className="tile" key={name} aria-pressed={selected===i} onClick={()=>{S(selected===i?null:i);O("");E("")}}>
-      {photo(i)}{name}{selected===i&&<Check size={18}/>}
+    {dishes.map((name,i)=>i<6||more?<button type="button" className="tile" key={name} aria-pressed={selected.includes(name)} onClick={()=>toggle(name)}>
+      {photo(i)}{name}{selected.includes(name)&&<Check size={18}/>}
     </button>:null)}
     </div>
-    <label className="other"><PenLine size={18}/><input aria-label="Своё блюдо" maxLength={80} placeholder="Или напишите своё блюдо" value={own} onChange={e=>{O(e.target.value);S(null);E("")}}/></label>
-    {dish&&rows?.some(r=>r.dish.toLowerCase()===dish.toLowerCase())&&<p className="notice">Это блюдо уже есть в списке. Можно добавить ещё одну порцию.</p>}
+    <label htmlFor="custom">Свои блюда</label>
+    <p className="hint" id="hint">Пишите через запятую или с новой строки.</p>
+    <div className="other"><PenLine size={18}/><textarea id="custom" aria-describedby="hint" rows={2} placeholder="Пирог, морс" value={own} onChange={e=>{O(e.target.value);E("")}}/></div>
+    {names.length>0&&<div className="selection">
+      <strong aria-live="polite">Мой выбор · {total(names.length)}</strong>
+      <div className="chips">{names.map(name=><button type="button" key={dishKey(name)} aria-label={"Снять выбор — "+name} onClick={()=>unselect(name)}><span>{name}</span><X size={16}/></button>)}</div>
+    </div>}
+    {names.length<typed.length+selected.length&&<p className="hint">Повторы в вашем выборе учтём один раз.</p>}
+    {repeats.length>0&&<p className="notice">В общем списке уже есть {repeats.map(v=>"«"+v+"»").join(", ")}. Можно добавить ещё одну порцию.</p>}
+    </fieldset>
     {error&&<p className="error" role="alert">{error}</p>}
-    <button className="primary" disabled={!url||busy}><Plus size={21}/>Добавить в список</button>
-    <p className="privacy">Имя, фамилию и блюдо увидят все, у кого есть ссылка.</p>
+    <button className="primary" disabled={!url||busy}><Plus size={21}/>{busy?"Сохраняем…":names.length?"Добавить "+total(names.length):"Добавить в список"}</button>
+    <p className="privacy">Имя, фамилию и блюда увидят все, у кого есть ссылка.</p>
    </form>
    <section ref={list} id="menu" className={rows?.length?"filled":""}>
     <div className="heading"><h2><UsersRound/>Кто что принесёт</h2>{rows&&<span className="count">{total(rows.length)}</span>}</div>

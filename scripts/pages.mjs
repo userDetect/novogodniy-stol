@@ -12,8 +12,8 @@ await writeFile("docs/index.html",`<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>Новогодний стол · 2027</title><link rel="icon" href="./favicon.svg">
-<link rel="stylesheet" href="./style.css"></head><body>
-<div id="root"></div><script src="./app.js"></script></body></html>`);
+<link rel="stylesheet" href="./style.css?v=2"></head><body>
+<div id="root"></div><script src="./app.js?v=2"></script></body></html>`);
 await writeFile("docs/style.css",(await readFile("app/globals.css","utf8")).replaceAll("url(/","url(./"));
 for(const name of ["favicon.svg","food.webp","winter.webp","serving.svg"])await copyFile("public/"+name,"docs/"+name);
 await writeFile("docs/.nojekyll","");
